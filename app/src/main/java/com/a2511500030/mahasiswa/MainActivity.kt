@@ -14,10 +14,13 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.a2511500030.mahasiswa.adapter.MahasiswaAdapter
 import com.a2511500030.mahasiswa.api.ApiConfig
 import com.a2511500030.mahasiswa.databinding.ActivityMainBinding
+import com.a2511500030.mahasiswa.model.Mahasiswa
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import retrofit2.HttpException
+import retrofit2.Response
 import java.io.IOException
 import java.net.SocketTimeoutException
 
@@ -26,8 +29,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var adapter: MahasiswaAdapter
 
-    // Membuka form dan refresh daftar jika data berhasil ditambahkan
     private val tambahLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            loadData()
+        }
+    }
+
+    private val editLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
@@ -47,9 +57,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupRecyclerView() {
-        adapter = MahasiswaAdapter { mahasiswa ->
-            showDetail(mahasiswa.id)
-        }
+        adapter = MahasiswaAdapter(
+            onItemClick = { mahasiswa ->
+                showDetail(mahasiswa.id)
+            },
+            onEdit = { mahasiswa ->
+                bukaEdit(mahasiswa)
+            },
+            onHapus = { mahasiswa ->
+                konfirmasiHapus(mahasiswa)
+            }
+        )
 
         binding.rvMahasiswa.layoutManager = LinearLayoutManager(this)
         binding.rvMahasiswa.adapter = adapter
@@ -185,6 +203,94 @@ class MainActivity : AppCompatActivity() {
                     Toast.LENGTH_SHORT
                 ).show()
             }
+        }
+    }
+
+    private fun bukaEdit(m: Mahasiswa) {
+        val intent = Intent(this, EditMahasiswaActivity::class.java).apply {
+            putExtra(EditMahasiswaActivity.EXTRA_ID, m.id)
+            putExtra(EditMahasiswaActivity.EXTRA_NAMA, m.nama)
+            putExtra(EditMahasiswaActivity.EXTRA_NIM, m.nim)
+            putExtra(EditMahasiswaActivity.EXTRA_JURUSAN, m.jurusan)
+        }
+
+        editLauncher.launch(intent)
+    }
+
+    private fun konfirmasiHapus(m: Mahasiswa) {
+        AlertDialog.Builder(this)
+            .setTitle("Hapus?")
+            .setMessage(
+                "Yakin hapus ${m.nama} (${m.nim})? Tindakan tidak bisa dibatalkan."
+            )
+            .setPositiveButton("Hapus") { _, _ ->
+                hapus(m.id)
+            }
+            .setNegativeButton("Batal", null)
+            .show()
+    }
+
+    private fun hapus(id: String) {
+        lifecycleScope.launch {
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    ApiConfig.getApiService().deleteMahasiswa(id)
+                }
+
+                if (response.isSuccessful && response.body()?.status == true) {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Dihapus",
+                        Toast.LENGTH_SHORT
+                    ).show()
+
+                    loadData()
+
+                } else {
+                    val message = if (response.body() != null) {
+                        response.body()?.message ?: response.message()
+                    } else {
+                        parseErrorMessage(response)
+                    }
+
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Gagal (${response.code()}): $message",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+
+            } catch (e: SocketTimeoutException) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Timeout - periksa IP & port",
+                    Toast.LENGTH_LONG
+                ).show()
+
+            } catch (e: IOException) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Gagal terhubung (${e.localizedMessage})",
+                    Toast.LENGTH_LONG
+                ).show()
+
+            } catch (e: Exception) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Terjadi kesalahan (${e.localizedMessage})",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun parseErrorMessage(response: Response<*>): String {
+        return try {
+            val raw = response.errorBody()?.string()
+            if (raw.isNullOrEmpty()) return response.message()
+            JSONObject(raw).optString("message", response.message())
+        } catch (_: Exception) {
+            response.message()
         }
     }
 }
